@@ -1,0 +1,592 @@
+
+- Forzar el uso de **extensiones `.jsx`** para todos los componentes React.
+- Añadir utilidades para **detectar** (`check-tsx`) y **corregir** (`fix-tsx`) archivos `.tsx` si existen por accidente.
+- Añadir **tests adicionales** de humo para comprobar `randShuffle`, `clamp` y la integridad de `objectsDB`.
+- Corregir errores de sintaxis en los scripts (por ejemplo cadenas mal formadas). 
+
+> Nota: no convertí el proyecto a TypeScript. Si quieres migrar a TS, dime y lo hago (añadiendo `tsconfig.json`, dependencias y tipos).
+
+---
+
+## Estructura del proyecto (actualizada)
+
+```
+prep-sismos/
+├─ public/
+│  └─ index.html
+├─ src/
+│  ├─ index.jsx
+│  ├─ App.jsx
+│  ├─ components/
+│  │  ├─ Home.jsx
+│  │  ├─ GameArea.jsx
+│  │  ├─ Simulacro.jsx
+│  │  └─ Quiz.jsx
+│  ├─ i18n.js
+│  ├─ styles.css
+│  └─ utils.js
+├─ scripts/
+│  ├─ check-tsx.js
+│  ├─ rename-tsx-to-jsx.js
+│  └─ run-tests.js
+├─ netlify.toml
+├─ package.json
+└─ README.md
+```
+
+---
+
+## Instrucciones rápidas (qué ejecutar ahora)
+
+1. `npm install` (si no lo has hecho ya).
+2. `npm run check-tsx` — detecta archivos `.tsx`. Si el comando devuelve archivos, eso explica el error.  
+3. Si `check-tsx` devuelve archivos, ejecuta `npm run fix-tsx` para renombrarlos (revisa cambios antes de commitear).  
+4. `npm run test` — ejecuta tests de humo ampliados.  
+5. `npm run dev` — arranca el servidor Vite.  
+
+---
+
+## Archivos (código corregido)
+
+### public/index.html
+```html
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Prepárate para el Sismo — Protección Civil</title>
+    <meta name="description" content="Juego educativo sobre sismos y medidas de protección pública." />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Analíticas opcionales: pega tu script aquí -->
+  </body>
+</html>
+```
+
+---
+
+### package.json
+```json
+{
+  "name": "prep-sismos",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check-tsx": "node ./scripts/check-tsx.js",
+    "fix-tsx": "node ./scripts/rename-tsx-to-jsx.js",
+    "test": "node ./scripts/run-tests.js",
+    "lint": "eslint . --ext .js,.jsx"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "i18next": "^23.0.0",
+    "react-i18next": "^13.0.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "eslint": "^8.0.0"
+  }
+}
+```
+
+---
+
+### scripts/check-tsx.js
+```js
+// Detecta archivos .tsx; si existen falla mostrando la lista (ayuda a reproducir el error)
+import fs from 'fs'
+import path from 'path'
+
+const root = process.cwd()
+const found = []
+
+function walk(dir){
+  for(const name of fs.readdirSync(dir)){
+    const full = path.join(dir, name)
+    const stat = fs.statSync(full)
+    if(stat.isDirectory()){
+      if(name === 'node_modules' || name === '.git') continue
+      walk(full)
+    } else {
+      if(full.endsWith('.tsx')) found.push(full)
+    }
+  }
+}
+
+walk(root)
+
+if(found.length){
+  console.error(`
+ERROR: Se encontraron archivos .tsx — esto provoca que el bundler espere TypeScript/TSX.`)
+  console.error('Archivos encontrados:')
+  found.forEach(f=>console.error(' - ' + f))
+  console.error(`
+Recomendación: renombra esos archivos a .jsx o configura TypeScript (agrega tsconfig.json y dependencias).`)
+  process.exit(1)
+}
+
+console.log('OK — No se detectaron archivos .tsx en el proyecto.')
+```
+
+---
+
+### scripts/rename-tsx-to-jsx.js
+```js
+// Renombra archivos .tsx -> .jsx y reemplaza referencias dentro de archivos (búsqueda simple)
+import fs from 'fs'
+import path from 'path'
+
+const root = process.cwd()
+const renamed = []
+
+function walk(dir){
+  for(const name of fs.readdirSync(dir)){
+    const full = path.join(dir, name)
+    const stat = fs.statSync(full)
+    if(stat.isDirectory()){
+      if(name === 'node_modules' || name === '.git') continue
+      walk(full)
+    } else {
+      if(full.endsWith('.tsx')){
+        const newFull = full.replace(/\.tsx$/, '.jsx')
+        // Evita sobrescribir si ya existe destino
+        if(!fs.existsSync(newFull)){
+          fs.renameSync(full, newFull)
+        } else {
+          // Si ya existe, renombra con sufijo .backup.jsx para no perder nada
+          const backup = newFull + '.backup'
+          fs.renameSync(full, backup)
+          console.warn(`Archivo destino ya existe. Renombrado a: ${backup}`)
+          renamed.push({ from: full, to: backup })
+          continue
+        }
+        renamed.push({ from: full, to: newFull })
+      }
+    }
+  }
+}
+
+walk(root)
+
+// Actualizar referencias simples dentro de archivos (.tsx -> .jsx)
+function updateReferences(dir){
+  for(const name of fs.readdirSync(dir)){
+    const full = path.join(dir, name)
+    const stat = fs.statSync(full)
+    if(stat.isDirectory()){
+      if(name === 'node_modules' || name === '.git') continue
+      updateReferences(full)
+    } else {
+      if(full.endsWith('.js') || full.endsWith('.jsx') || full.endsWith('.html') || full.endsWith('.json')){
+        let txt = fs.readFileSync(full, 'utf8')
+        if(txt.includes('.tsx')){
+          txt = txt.split('.tsx').join('.jsx')
+          fs.writeFileSync(full, txt, 'utf8')
+        }
+      }
+    }
+  }
+}
+
+if(renamed.length === 0){
+  console.log('No se encontraron archivos .tsx para renombrar.')
+} else {
+  console.log('Archivos renombrados:')
+  renamed.forEach(r=>console.log(` - ${r.from}  ->  ${r.to}`))
+  console.log('
+Actualizando referencias internas (buscando ".tsx" dentro de .js/.jsx/.html/.json) ...')
+  updateReferences(root)
+  console.log('Listo. Revisa los cambios y vuelve a ejecutar `npm run check-tsx`.')
+}
+```
+
+---
+
+### scripts/run-tests.js
+```js
+// Tests de humo ampliados: importa utilidades y verifica varias propiedades
+import { randShuffle, objectsDB, clamp } from '../src/utils.js'
+
+function assert(cond, msg){ if(!cond){ console.error('TEST FAILED:', msg); process.exit(1) }}
+
+console.log('Ejecutando tests de humo...')
+
+assert(typeof randShuffle === 'function', 'randShuffle debe ser una función')
+
+const out = randShuffle(objectsDB)
+assert(Array.isArray(out), 'randShuffle debe retornar un array')
+assert(out.length === objectsDB.length, 'randShuffle debería devolver array del mismo tamaño que objectsDB')
+
+// Verificar que objectsDB tiene estructura esperada
+assert(objectsDB.length >= 1, 'objectsDB debe contener al menos un objeto')
+assert(objectsDB.some(o=>o.id === 'jarron'), 'objectsDB debe contener item con id "jarron"')
+objectsDB.forEach(o => {
+  assert(typeof o.id === 'string', 'Cada objeto debe tener id string')
+  assert(typeof o.danger === 'number', 'Cada objeto debe tener danger number')
+})
+
+// Tests para clamp
+assert(clamp(-10) === 0, 'clamp(-10) debería devolver 0')
+assert(clamp(50) === 50, 'clamp(50) debería devolver 50')
+assert(clamp(150) === 100, 'clamp(150) debería devolver 100')
+
+console.log('ALL TESTS OK — utilidades cargadas correctamente')
+```
+
+> Agregué tests adicionales para `clamp` y comprobaciones de la estructura de `objectsDB`.
+
+---
+
+### src/index.jsx
+```jsx
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import App from './App.jsx'
+import './styles.css'
+import './i18n.js'
+
+createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+)
+```
+
+---
+
+### src/i18n.js
+```js
+import i18n from 'i18next'
+import { initReactI18next } from 'react-i18next'
+
+const resources = {
+  es: {
+    translation: {
+      title: 'Prepárate para el Sismo',
+      start: 'Iniciar juego',
+      reiniciar: 'Reiniciar',
+      simulacro: 'Simulacro',
+      quiz: 'Quiz final',
+      mesa: 'MESA',
+      instrucciones: 'Arrastra objetos sueltos dentro de la casa a la zona segura.'
+    }
+  },
+  en: {
+    translation: {
+      title: 'Prepare for the Earthquake',
+      start: 'Start game',
+      reiniciar: 'Reset',
+      simulacro: 'Drill',
+      quiz: 'Final quiz',
+      mesa: 'TABLE',
+      instrucciones: 'Drag loose objects inside the house to the safe zone.'
+    }
+  }
+}
+
+i18n.use(initReactI18next).init({
+  resources,
+  lng: 'es',
+  fallbackLng: 'es',
+  interpolation: { escapeValue: false }
+})
+
+export default i18n
+```
+
+---
+
+### src/utils.js
+```js
+export const objectsDB = [
+  { id: 'jarron', label: { es: 'Jarrón', en: 'Vase' }, danger: 8 },
+  { id: 'libro', label: { es: 'Libro', en: 'Book' }, danger: 2 },
+  { id: 'lamp', label: { es: 'Lámpara', en: 'Lamp' }, danger: 6 },
+  { id: 'tv', label: { es: 'TV', en: 'TV' }, danger: 9 },
+  { id: 'plant', label: { es: 'Planta', en: 'Plant' }, danger: 3 },
+  { id: 'estufa', label: { es: 'Estufa', en: 'Stove' }, danger: 10 }
+]
+
+export function clamp(v, a = 0, b = 100) { return Math.max(a, Math.min(b, v)) }
+export function randShuffle(arr) { return [...arr].sort(() => Math.random() - 0.5) }
+```
+
+---
+
+### src/App.jsx
+```jsx
+import React, { useState } from 'react'
+import Home from './components/Home.jsx'
+import GameArea from './components/GameArea.jsx'
+import { useTranslation } from 'react-i18next'
+
+export default function App(){
+  const { t, i18n } = useTranslation()
+  const [mode, setMode] = useState('educativo')
+  const [view, setView] = useState('home')
+
+  return (
+    <div className="app-root">
+      <header className="app-header">
+        <div className="logo">PC</div>
+        <div>
+          <h1>{t('title')}</h1>
+          <p className="lead">Juego educativo — aprende a protegerte antes, durante y después de un sismo.</p>
+        </div>
+        <div className="controls">
+          <select value={i18n.language} onChange={(e)=>i18n.changeLanguage(e.target.value)} aria-label="Idioma">
+            <option value="es">Español</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </header>
+
+      <main>
+        {view === 'home' && <Home onStart={()=>setView('game')} mode={mode} setMode={setMode} />}
+        {view === 'game' && <GameArea mode={mode} onBack={()=>setView('home')} />}
+      </main>
+
+      <footer className="app-footer">© Protección Civil — Material educativo</footer>
+    </div>
+  )
+}
+```
+
+---
+
+### src/components/Home.jsx
+```jsx
+import React from 'react'
+import { useTranslation } from 'react-i18next'
+
+export default function Home({ onStart, mode, setMode }){
+  const { t } = useTranslation()
+  return (
+    <section className="panel">
+      <div className="card">
+        <h2>{t('title')}</h2>
+        <p>{t('instrucciones')}</p>
+        <div className="row">
+          <label>Modo:</label>
+          <select value={mode} onChange={(e)=>setMode(e.target.value)}>
+            <option value="educativo">Educativo</option>
+            <option value="examen">Examen</option>
+          </select>
+        </div>
+        <button className="primary" onClick={onStart}>{t('start')}</button>
+      </div>
+    </section>
+  )
+}
+```
+
+---
+
+### src/components/GameArea.jsx
+```jsx
+import React, { useEffect, useState, useRef } from 'react'
+import { objectsDB, randShuffle } from '../utils.js'
+import Simulacro from './Simulacro.jsx'
+import Quiz from './Quiz.jsx'
+import { useTranslation } from 'react-i18next'
+
+export default function GameArea({ mode, onBack }){
+  const { t, i18n } = useTranslation()
+  const [objects, setObjects] = useState([])
+  const [score, setScore] = useState(0)
+  const [log, setLog] = useState([])
+  const safeRef = useRef(null)
+
+  useEffect(()=>{ reset() }, [])
+
+  function reset(){ setScore(0); setObjects(randShuffle(objectsDB).slice(0,5)) }
+
+  function handleDrop(objId){
+    const obj = objects.find(o=>o.id===objId)
+    if(!obj) return
+    const points = Math.max(0, 12 - obj.danger)
+    setScore(s=>s+points)
+    setLog(l=>[[`${i18n.language==='es'?obj.label.es:obj.label.en} movido: +${points} pts`],...l].flat())
+    setObjects(prev=>prev.filter(p=>p.id!==objId))
+  }
+
+  return (
+    <div className="game-layout">
+      <aside className="sidebar">
+        <div>Puntaje: <strong>{score}</strong></div>
+        <div className="actions">
+          <button onClick={reset}>Reiniciar</button>
+          <button onClick={onBack}>Volver</button>
+        </div>
+        <div className="log">
+          {log.slice(0,6).map((l,i)=>(<div key={i} className="log-item">{l}</div>))}
+        </div>
+      </aside>
+
+      <section className="play-area" aria-label="Área de juego">
+        <div className="house">
+          <div className="top">Techo y luminarias</div>
+          <div className="room">
+            {objects.map(o=> (
+              <div key={o.id} className="draggable" tabIndex={0} draggable onDragStart={(e)=>e.dataTransfer.setData('text/plain', o.id)} onKeyDown={(e)=>{ if(e.key==='Enter'){ handleDrop(o.id) } }}>
+                {i18n.language==='es'?o.label.es:o.label.en}
+              </div>
+            ))}
+          </div>
+          <div className="bottom">
+            <div className="safe" ref={safeRef} onDragOver={(e)=>e.preventDefault()} onDrop={(e)=>{ e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); handleDrop(id) }}>
+              {t('mesa')}
+            </div>
+          </div>
+        </div>
+        <div className="right-panel">
+          <Simulacro mode={mode} addScore={(v)=>setScore(s=>s+v)} addLog={(m)=>setLog(l=>[m,...l])} />
+          <Quiz onFinish={(earned)=>{ setScore(s=>s+earned); setLog(l=>[`Quiz: +${earned} pts`,...l]) }} />
+        </div>
+      </section>
+    </div>
+  )
+}
+```
+
+---
+
+### src/components/Simulacro.jsx
+```jsx
+import React, { useState } from 'react'
+
+const scenarios = [
+  { question: 'Sientes que empieza a temblar en la calle. ¿Qué haces?', options: ['Salir corriendo', 'Buscar refugio bajo mesa', 'Quedarte parado'], correct:1 },
+  { question: 'Durante el sismo, una lámpara cae. ¿Qué haces?', options: ['Intentar atraparla','Alejarte y cubrirte','Gritar'], correct:1 },
+  { question: 'Termina el sismo; ves fuga de gas. ¿Qué haces?', options: ['Encender la luz','Cerrar la llave y salir','Ignorarla'], correct:1 }
+]
+
+export default function Simulacro({ mode='educativo', addScore, addLog }){
+  const [index, setIndex] = useState(0)
+
+  function answer(i){ if(i===scenarios[index].correct){ addScore(15); addLog('Respuesta correcta simulacro +15 pts') } else { addScore(-5); addLog('Respuesta incorrecta simulacro -5 pts') } }
+
+  return (
+    <div className="card">
+      <h3>Simulacro</h3>
+      <p>{scenarios[index].question}</p>
+      <div className="options">
+        {scenarios[index].options.map((o,idx)=>(<button key={idx} onClick={()=>answer(idx)}>{o}</button>))}
+      </div>
+      <div className="controls">
+        <button onClick={()=>setIndex(i=>Math.max(0,i-1))}>Anterior</button>
+        <button onClick={()=>setIndex(i=>Math.min(scenarios.length-1,i+1))}>Siguiente</button>
+      </div>
+    </div>
+  )
+}
+```
+
+---
+
+### src/components/Quiz.jsx
+```jsx
+import React, { useState } from 'react'
+
+const questions = [
+  { q: '¿Cuál es la zona segura en casa durante un sismo?', a: ['Bajo mesa resistente','Junto a ventanas','En balcón'], correct:0 },
+  { q: '¿Qué llevar en mochila de emergencia?', a: ['Agua, linterna, botiquín','Solo ropa','Solo documentos digitales'], correct:0 }
+]
+
+export default function Quiz({ onFinish }){
+  const [answers, setAnswers] = useState({})
+
+  function submit(){ let earned=0; questions.forEach((ques, i)=>{ if(Number(answers[i])===ques.correct) earned += 20 }); onFinish(earned) }
+
+  return (
+    <div className="card">
+      <h3>Quiz final</h3>
+      {questions.map((q,qi)=>(
+        <div key={qi} className="q">
+          <strong>{qi+1}. {q.q}</strong>
+          {q.a.map((opt,oi)=>(
+            <label key={oi}><input type="radio" name={`q${qi}`} onChange={()=>setAnswers(prev=>({ ...prev, [qi]: oi }))} /> {opt}</label>
+          ))}
+        </div>
+      ))}
+      <button onClick={submit}>Enviar</button>
+    </div>
+  )
+}
+```
+
+---
+
+### src/styles.css
+```css
+:root{--bg:#072033;--card:#07283a;--accent:#f97316;--muted:#9fb0c8}
+*{box-sizing:border-box}
+body{font-family:Inter,system-ui,Arial;background:var(--bg);color:#eaf3ff;margin:0}
+.app-header{display:flex;align-items:center;gap:12px;padding:16px}
+.logo{width:56px;height:56px;border-radius:8px;background:#062a3a;display:flex;align-items:center;justify-content:center;font-weight:700}
+.app-root main{padding:12px}
+.card{background:rgba(255,255,255,0.02);padding:12px;border-radius:10px;margin-bottom:10px}
+.game-layout{display:flex;gap:12px}
+.sidebar{width:240px}
+.play-area{flex:1;display:flex;gap:12px}
+.house{background:linear-gradient(180deg,#062033,#083144);padding:12px;border-radius:10px;flex:1}
+.room{display:flex;gap:8px;flex-wrap:wrap;padding:8px}
+.draggable{background:rgba(255,255,255,0.03);padding:8px;border-radius:6px;cursor:grab}
+.safe{background:rgba(255,255,255,0.04);border-radius:6px;padding:10px;text-align:center}
+.right-panel{width:320px}
+button{padding:8px 10px;border-radius:8px;border:none;background:linear-gradient(90deg,var(--accent),#fb923c);color:#021022;cursor:pointer}
+button[aria-disabled]{opacity:0.6}
+@media(max-width:900px){.game-layout{flex-direction:column}.sidebar{width:100%}.right-panel{width:100%}}
+```
+
+---
+
+### netlify.toml (opcional)
+```toml
+[build]
+  publish = "dist"
+  command = "npm run build"
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+```
+
+---
+
+## README breve (qué hacer si ves `Unexpected token (1:0)`)
+
+**Causa**: normalmente el bundler intentó parsear un archivo `.tsx` sin tener TypeScript configurado.
+
+**Solución**:
+1. `npm run check-tsx` — busca archivos `.tsx`.
+2. Si aparecen, `npm run fix-tsx` — renombra a `.jsx` y actualiza referencias.
+3. `npm run test` — corre tests de humo.
+4. `npm run dev` — corre el servidor de desarrollo.
+
+Si prefieres **migrar a TypeScript** en lugar de renombrar, dímelo y realizo la migración.
+
+---
+
+## ¿Qué espero de ti ahora? (petición al usuario)
+
+1. Ejecuta los comandos indicados arriba y pega aquí el resultado de `npm run check-tsx` y el **stack trace completo** si el error persiste.  
+2. ¿Quieres que convierta este proyecto a **TypeScript** (`.tsx`) o que lo mantenga en **JavaScript** (`.jsx`)?  
+3. ¿Cuál es el comportamiento exacto que esperas al iniciar el juego? (por ejemplo: "al abrir la URL debería mostrar la pantalla de inicio con botón Iniciar" o "al entrar debería saltar directo al juego"). Si tu expectativa es distinta, dímela para ajustar tests y flujos.
+
+---
+
+Si estás de acuerdo, puedo además generar **un `index.html` standalone** (archivo único, sin Node) listo para subir directo al servidor institucional — indícame si lo quieres y lo añado al documento.
+
+Gracias — acabo de actualizar todo el documento con las correcciones y pruebas. Ejecuta `npm run check-tsx` y dime los resultados o pega el stack trace si hay más errores.
+
+ npm install
+npm run dev
